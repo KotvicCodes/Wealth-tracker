@@ -3,6 +3,8 @@
 A simple webapp that tracks returns and does data analysis of the world's richest
 people (~3,400 billionaires), using **Forbes' public real-time billionaires API**.
 
+![Wealth Tracker performance view with one-year returns, best and worst performers, and the top gainers and losers](docs/screenshot.png)
+
 ## Run locally
 
 Requires Node.js 26 (`^26.0.0`) and npm.
