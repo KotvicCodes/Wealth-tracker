@@ -6,5 +6,8 @@ dist/
 .DS_Store
 .env
 .env.*
-__pycache__/
-*.pyc
+
+# Local agent notes
+CLAUDE.md
+AGENTS.md
+.claude/
