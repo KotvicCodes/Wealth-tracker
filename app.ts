@@ -1,29 +1,32 @@
 /* Wealth Tracker frontend – TypeScript, no UI framework. */
 import Chart from 'chart.js/auto';
 import type { ChartConfiguration } from 'chart.js';
-import { normalizeName } from './shared/names.js';
+import { closestSnapshot } from './shared/history.js';
+import { normalizeName, sharedNames, worthByName } from './shared/names.js';
 import type { BillionairesData, History, Person, ReferenceData } from './shared/types.js';
 import { C, areaData, barData, barOpts, chartDefaults, lineOpts, moneyBarOpts, type ChartKind } from './web/charts.js';
-import { cls, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtTimes } from './web/format.js';
+import { ageOn, cls, esc, fmtAxisMoney, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtTimes, fold, median } from './web/format.js';
 import { COUNTRY_ADULTS_M, INDUSTRY_WORKERS_M, WORLD_ADULTS_M } from './web/odds-data.js';
 
 type Period = 'day' | 'm1' | 'm3' | 'ytd' | 'y1' | 'y3' | 'y5';
 type Scope = 'all' | 'top500';
+type View = 'rankings' | 'performance' | 'analysis' | 'odds';
 type GroupKey = 'country' | 'industry';
 interface EnrichedPerson extends Person {
   dailyChange: number | null; dailyPct: number | null;
   ytdChange: number | null; ytdPct: number | null;
   chg1y: number | null; pct1y: number | null; age: number | null;
   chg90: number | null; pct90: number | null; est90: boolean;
+  searchText: string;
 }
 type SortKey = 'rank' | 'name' | 'country' | 'industry' | 'worth' | 'dailyChange' | 'dailyPct' | 'chg90' | 'pct90' | 'chg1y' | 'pct1y';
 interface State {
   people: EnrichedPerson[]; filtered: EnrichedPerson[]; scope: Scope;
   sortKey: SortKey; sortDir: number; rendered: number;
   charts: Record<string, Chart<ChartKind>>;
-  dashboardDirty: boolean; perfDirty: boolean; oddsDirty: boolean;
+  loaded: boolean; view: View; stale: Set<View>;
   period: Period; history: History; reference: ReferenceData;
-  annualYears: string[]; archivedAgeDays: number | null;
+  annualYears: string[]; archivedAgeDays: number | null; sharedNames: Set<string>;
 }
 interface Tile { label: string; value: string; cls?: string; delta?: string }
 interface OddsProfile { c: string; i: string; g: string; label?: string }
@@ -45,14 +48,16 @@ const state: State = {
   sortDir: 1,        // 1 asc, -1 desc
   rendered: 0,       // rows currently in the DOM
   charts: {},
-  dashboardDirty: true,  // charts can't size in a hidden tab – render on show
-  perfDirty: true,
-  oddsDirty: true,
+  loaded: false,
+  view: "rankings",
+  // views to re-render when next shown (charts can't size in a hidden tab)
+  stale: new Set<View>(["rankings", "performance", "analysis", "odds"]),
   period: loadPeriod(),
-  history: {},           // local daily snapshots {date: {asOf, people: [[name, worth]]}}
+  history: {},           // the daily snapshots nearest 1M and 3M ago {date: {asOf, people: [[name, worth]]}}
   reference: {},         // weekly-refreshed population figures for the odds view
   archivedAgeDays: null,
   annualYears: [],       // served annual-list years, e.g. ["2021", ..., "2025"]
+  sharedNames: new Set(), // names of several listed people, which snapshots can't tell apart
 };
 
 const CHUNK = 80;
@@ -97,6 +102,7 @@ async function loadData() {
   });
 
   const now = Date.now();
+  state.sharedNames = sharedNames(data.people.map((p) => p.name));
   state.people = data.people.map((p) => {
     const dailyChange = p.prevWorth != null ? p.worth - p.prevWorth : null;
     const dailyPct = p.prevWorth ? (dailyChange! / p.prevWorth) * 100 : null;
@@ -105,8 +111,9 @@ async function loadData() {
     const w1y = (p.annual || {})[PERIODS.y1.year!];
     const chg1y = w1y > 0 ? p.worth - w1y : null;
     const pct1y = w1y > 0 ? (chg1y! / w1y) * 100 : null;
-    const age = p.birthDate ? Math.floor((now - p.birthDate) / (365.25 * 24 * 3600e3)) : null;
-    return { ...p, dailyChange, dailyPct, ytdChange, ytdPct, chg1y, pct1y, age, chg90: null, pct90: null, est90: false };
+    const age = p.birthDate != null ? ageOn(p.birthDate, now) : null;
+    const searchText = fold([p.name, p.country, p.industry, p.source].filter(Boolean).join("\n"));
+    return { ...p, dailyChange, dailyPct, ytdChange, ytdPct, chg1y, pct1y, age, chg90: null, pct90: null, est90: false, searchText };
   });
   // days since the latest annual list, used to date archivedWorth for estimates
   state.archivedAgeDays = data.archivedAsOf
@@ -140,18 +147,10 @@ const PERIODS: Record<Period, { label: string; days?: number; year?: string }> =
   y5: { label: "since the 2021 list", year: "2021" },
 };
 
-// Find a local snapshot closest to `days` ago (within a third of the span).
+// Net worths from the snapshot nearest `days` ago, by normalized name.
 function snapshotBaseline(days: number) {
-  const target = Date.now() - days * 86400e3;
-  const tolerance = days * 86400e3 / 3;
-  let best = null, bestDist = Infinity;
-  for (const [d, snap] of Object.entries(state.history)) {
-    const t = snap.asOf || new Date(d).getTime();
-    const dist = Math.abs(t - target);
-    if (dist < bestDist) { bestDist = dist; best = snap; }
-  }
-  if (!best || bestDist > tolerance) return null;
-  return new Map(best.people.map(([n, w]) => [normalizeName(n), w]));
+  const closest = closestSnapshot(state.history, days);
+  return closest && worthByName(closest[1].people);
 }
 
 const snapshotCache: Partial<Record<Period, Map<string, number> | null>> = {};
@@ -174,8 +173,8 @@ function baselineWorth(p: Person, period: Period) {
   if (period === "ytd") return { base: (p.archivedWorth ?? 0) > 0 ? p.archivedWorth : null, est: false };
   if (def.year) { const w = (p.annual || {})[def.year]; return { base: w > 0 ? w : null, est: false }; }
   if (!(period in snapshotCache)) snapshotCache[period] = snapshotBaseline(def.days!);
-  const map = snapshotCache[period];
-  const real = map ? map.get(normalizeName(p.name)) ?? null : null;
+  const name = normalizeName(p.name);
+  const real = state.sharedNames.has(name) ? null : snapshotCache[period]?.get(name) ?? null;
   if (real != null) return { base: real, est: false };
   return { base: estimateBaseline(p, def.days!), est: true };
 }
@@ -193,19 +192,14 @@ function scoped() {
 }
 
 function applyFilters() {
-  const q = $("search").value.trim().toLowerCase();
+  if (!state.loaded) return;
+  const q = fold($("search").value.trim());
   const country = $("countryFilter").value;
   const industry = $("industryFilter").value;
   let rows = scoped();
   if (country) rows = rows.filter((p) => p.country === country);
   if (industry) rows = rows.filter((p) => p.industry === industry);
-  if (q) {
-    rows = rows.filter((p) =>
-      (p.name || "").toLowerCase().includes(q) ||
-      (p.country || "").toLowerCase().includes(q) ||
-      (p.industry || "").toLowerCase().includes(q) ||
-      (p.source || "").toLowerCase().includes(q));
-  }
+  if (q) rows = rows.filter((p) => p.searchText.includes(q));
   const k = state.sortKey, d = state.sortDir;
   rows = rows.slice().sort((a, b) => {
     const av = a[k], bv = b[k];
@@ -223,8 +217,14 @@ function resetTable() {
   $("tbody").innerHTML = "";
   state.rendered = 0;
   renderChunk();
-  $("rowCount").textContent = `${state.filtered.length.toLocaleString()} people`;
+  $("rowCount").textContent = state.filtered.length
+    ? `${state.filtered.length.toLocaleString()} people`
+    : "No one matches these filters.";
 }
+
+const chunkObserver = new IntersectionObserver((entries) => {
+  if (entries.at(-1)!.isIntersecting && state.rendered < state.filtered.length) renderChunk();
+}, { rootMargin: "600px" });
 
 function renderChunk() {
   const rows = state.filtered;
@@ -233,6 +233,10 @@ function renderChunk() {
   for (let i = state.rendered; i < end; i++) frag.appendChild(buildRow(rows[i]));
   $("tbody").appendChild(frag);
   state.rendered = end;
+  // Observers only report changes, so start over: if the sentinel is still in
+  // reach (tall or zoomed-out window), this loads the next chunk.
+  chunkObserver.unobserve($("sentinel"));
+  chunkObserver.observe($("sentinel"));
 }
 
 function buildRow(p: EnrichedPerson) {
@@ -246,7 +250,8 @@ function buildRow(p: EnrichedPerson) {
   const wrap = document.createElement("div"); wrap.className = "person";
   wrap.appendChild(avatar(p));
   const nameBox = document.createElement("div");
-  const nm = document.createElement("div"); nm.textContent = p.name || "–";
+  // a real button makes the row reachable by keyboard; its click bubbles to the row
+  const nm = document.createElement("button"); nm.type = "button"; nm.className = "person-link"; nm.textContent = p.name || "–";
   const src = document.createElement("div"); src.className = "src"; src.textContent = p.source || "";
   nameBox.append(nm, src);
   wrap.appendChild(nameBox);
@@ -278,7 +283,8 @@ function avatar(p: Person) {
   if (!p.image) return avatarFallback(p.name);
   const img = document.createElement("img");
   img.className = "avatar"; img.loading = "lazy"; img.alt = "";
-  img.src = p.image.startsWith("//") ? "https:" + p.image : p.image;
+  // the feed mixes https, http, and protocol-relative URLs
+  img.src = p.image.replace(/^(https?:)?\/\//, "https://");
   img.onerror = () => img.replaceWith(avatarFallback(p.name));
   return img;
 }
@@ -330,9 +336,9 @@ function makeChart(id: string, config: ChartConfiguration<ChartKind>) {
 function renderTiles(id: string, tiles: Tile[], deltaLabel: string) {
   $(id).innerHTML = tiles.map((t) => `
     <div class="tile">
-      <div class="label">${t.label}</div>
-      <div class="value ${t.cls || ""}" style="font-size:${t.value.length > 12 ? 18 : 26}px">${t.value}</div>
-      ${t.delta ? `<div class="delta ${t.cls || ""}">${t.delta} ${deltaLabel}</div>` : ""}
+      <div class="label">${esc(t.label)}</div>
+      <div class="value ${t.cls || ""}" style="font-size:${t.value.length > 12 ? 18 : 26}px">${esc(t.value)}</div>
+      ${t.delta ? `<div class="delta ${t.cls || ""}">${esc(`${t.delta} ${deltaLabel}`)}</div>` : ""}
     </div>`).join("");
 }
 
@@ -341,11 +347,10 @@ function renderDashboard() {
   const worthOf = (p: Person) => p.worth || 0;
   const total = rows.reduce((s, p) => s + worthOf(p), 0);
   const sortedW = rows.map(worthOf).sort((a, b) => a - b);
-  const median = sortedW.length ? sortedW[Math.floor(sortedW.length / 2)] : 0;
   const dayMove = rows.reduce((s, p) => s + (p.dailyChange || 0), 0);
   const withDaily = rows.filter((p): p is EnrichedPerson & { dailyChange: number } => p.dailyChange != null);
-  const gainers = withDaily.slice().sort((a, b) => b.dailyChange - a.dailyChange).slice(0, 10);
-  const losers = withDaily.slice().sort((a, b) => a.dailyChange - b.dailyChange).slice(0, 10);
+  const gainers = withDaily.filter((p) => p.dailyChange > 0).sort((a, b) => b.dailyChange - a.dailyChange).slice(0, 10);
+  const losers = withDaily.filter((p) => p.dailyChange < 0).sort((a, b) => a.dailyChange - b.dailyChange).slice(0, 10);
 
   // inequality stats
   const desc = rows.map(worthOf).sort((a, b) => b - a);
@@ -356,20 +361,19 @@ function renderDashboard() {
   const gini = sortedW.length && total ? (2 * weighted) / (sortedW.length * total) - (sortedW.length + 1) / sortedW.length : null;
   const centi = rows.filter((p) => worthOf(p) >= 100000).length;
   const ages = rows.filter((p): p is EnrichedPerson & { age: number } => p.age != null && p.age > 10 && p.age < 110);
-  const ageSorted = ages.map((p) => p.age).sort((a, b) => a - b);
-  const medianAge = ageSorted.length ? ageSorted[Math.floor(ageSorted.length / 2)] : null;
+  const medianAge = median(ages.map((p) => p.age));
 
   // stat tiles
   const tiles = ([
     { label: "People", value: rows.length.toLocaleString() },
     { label: "Combined wealth", value: fmtMoney(total) },
     { label: "Average", value: fmtMoney(rows.length ? total / rows.length : 0) },
-    { label: "Median", value: fmtMoney(median) },
+    { label: "Median", value: fmtMoney(median(sortedW)) },
     { label: "Today's aggregate move", value: fmtDelta(dayMove), cls: cls(dayMove) },
     { label: "$100B+ club", value: centi.toLocaleString() },
     top10Share != null && { label: "Top 10 hold", value: top10Share.toFixed(1) + "%" },
     gini != null && { label: "Gini coefficient", value: gini.toFixed(2) },
-    medianAge != null && { label: "Median age", value: String(medianAge) },
+    medianAge != null && { label: "Median age", value: String(Math.floor(medianAge)) },
     gainers[0] && { label: "Biggest gainer", value: gainers[0].name, delta: fmtDelta(gainers[0].dailyChange), cls: "pos" },
     losers[0] && { label: "Biggest loser", value: losers[0].name, delta: fmtDelta(losers[0].dailyChange), cls: "neg" },
   ] as (Tile | false | undefined)[]).filter((t): t is Tile => !!t);
@@ -435,7 +439,7 @@ function renderDashboard() {
 
   // net-worth distribution
   const bins: [string, number, number][] = [
-    ["$1–2B", 1000, 2000], ["$2–5B", 2000, 5000], ["$5–10B", 5000, 10000],
+    ["<$1B", 0, 1000], ["$1–2B", 1000, 2000], ["$2–5B", 2000, 5000], ["$5–10B", 5000, 10000],
     ["$10–20B", 10000, 20000], ["$20–50B", 20000, 50000],
     ["$50–100B", 50000, 100000], ["$100B+", 100000, Infinity],
   ];
@@ -450,7 +454,7 @@ function renderDashboard() {
   const marks = [10, 25, 50, 100, 250, 500, 1000, desc.length].filter((n, i, a) => n <= desc.length && a.indexOf(n) === i);
   let cum = 0, ci = 0;
   const cumAt: number[] = [];
-  marks.forEach((n) => { while (ci < n) cum += desc[ci++]; cumAt.push((cum / total) * 100); });
+  marks.forEach((n) => { while (ci < n) cum += desc[ci++]; cumAt.push(total ? (cum / total) * 100 : 0); });
   makeChart("chConc", {
     type: "line",
     data: areaData(marks.map((n) => `Top ${n.toLocaleString()}`), cumAt, C.blue, C.blueFill),
@@ -474,7 +478,7 @@ function renderDashboard() {
   makeChart("chWealthTime", {
     type: "line",
     data: areaData(wealthLabels(), timeSums, C.aqua, C.aquaFill),
-    options: lineOpts(fmtMoney, (c) => ` ${fmtMoney(c.parsed.y)} across ${timeCounts[c.dataIndex].toLocaleString()} people`),
+    options: lineOpts(fmtAxisMoney, (c) => ` ${fmtMoney(c.parsed.y)} across ${timeCounts[c.dataIndex].toLocaleString()} people`),
   });
 
   // age distribution
@@ -557,7 +561,6 @@ function renderPerformance() {
   // % movers restricted to fortunes >= $2B so tiny bases don't dominate
   const byPct = rows.filter((r) => (baselineWorth(r.p, period).base ?? 0) >= 2000).sort((a, b) => b.pct - a.pct);
 
-  const median = (arr: number[]) => (arr.length ? arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)] : null);
   const mean = (arr: number[]) => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null);
   const avgChg = mean(rows.map((r) => r.chg));
   const medChg = median(rows.map((r) => r.chg));
@@ -579,9 +582,9 @@ function renderPerformance() {
   ] as (Tile | false | undefined)[]).filter((t): t is Tile => !!t);
   renderTiles("perfTiles", tiles, def.label);
 
-  const gainAbs = byChg.slice(0, 10);
+  const gainAbs = byChg.slice(0, 10).filter((r) => r.chg > 0);
   const lossAbs = byChg.slice(-10).reverse().filter((r) => r.chg < 0);
-  const gainPct = byPct.slice(0, 10);
+  const gainPct = byPct.slice(0, 10).filter((r) => r.pct > 0);
   const lossPct = byPct.slice(-10).reverse().filter((r) => r.pct < 0);
 
   makeChart("chPerfGainAbs", {
@@ -669,7 +672,7 @@ function renderTrajectories() {
     borderWidth: 2, pointRadius: 3.5, pointBorderColor: C.surface, pointBorderWidth: 2,
     spanGaps: true, fill: false,
   }));
-  const options = lineOpts(fmtMoney, (c) => ` ${c.dataset.label}: ${fmtMoney(c.parsed.y)}`);
+  const options = lineOpts(fmtAxisMoney, (c) => ` ${c.dataset.label}: ${fmtMoney(c.parsed.y)}`);
   options.plugins!.legend = { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: C.ink2 } };
   makeChart("chTraject", { type: "line", data: { labels: wealthLabels(), datasets }, options });
 }
@@ -765,7 +768,7 @@ function renderOdds() {
     const dir = f.mult >= 1 ? "pos" : "neg";
     return `<div class="ofactor">
       <div class="ofactor-head">
-        <span class="ofactor-label">${f.label}</span>
+        <span class="ofactor-label">${esc(f.label)}</span>
         <span class="ofactor-mult ${dir}">×${fmtTimes(f.mult)}</span>
       </div>
       <div class="ofactor-bar"><span class="${dir}" style="${seg}"></span></div>
@@ -858,15 +861,25 @@ function populateOdds() {
 }
 
 /* ---------- person detail modal ---------- */
+let modalOpener: Element | null = null; // gets keyboard focus back when the modal closes
+
+// Keep focus and scrolling inside the open modal.
+function setPageInert(inert: boolean) {
+  document.querySelectorAll("header, nav, .filterbar, main").forEach((el) => el.toggleAttribute("inert", inert));
+  document.body.classList.toggle("modal-open", inert);
+}
+
 function openPersonModal(p: EnrichedPerson) {
-  const overlay = $("personModal");
-  overlay.hidden = false;
+  modalOpener = document.activeElement;
+  $("personModal").hidden = false;
+  setPageInert(true);
+  $("modalClose").focus();
 
   const head = $("modalHead");
   head.innerHTML = "";
   head.appendChild(avatar(p));
   const info = document.createElement("div");
-  info.innerHTML = `<h3></h3><div class="meta"></div>`;
+  info.innerHTML = `<h3 id="modalName"></h3><div class="meta"></div>`;
   info.querySelector("h3")!.textContent = `#${p.rank ?? "?"} ${p.name}`;
   info.querySelector(".meta")!.textContent =
     [p.source, p.country, p.industry, p.age != null ? `age ${p.age}` : null].filter(Boolean).join(" · ");
@@ -890,12 +903,14 @@ function openPersonModal(p: EnrichedPerson) {
   makeChart("chPerson", {
     type: "line",
     data: areaData(wealthLabels(), wealthPoints(p), C.blue, C.blueFill),
-    options: lineOpts(fmtMoney, (c) => ` ${fmtMoney(c.parsed.y)}`),
+    options: lineOpts(fmtAxisMoney, (c) => ` ${fmtMoney(c.parsed.y)}`),
   });
 }
 
 function closePersonModal() {
   $("personModal").hidden = true;
+  setPageInert(false);
+  if (modalOpener instanceof HTMLElement) modalOpener.focus({ preventScroll: true });
   if (state.charts.chPerson) { state.charts.chPerson.destroy(); delete state.charts.chPerson; }
 }
 
@@ -913,30 +928,7 @@ function populateFilters() {
 /* ---------- events ---------- */
 function bindEvents() {
   document.querySelectorAll<HTMLElement>(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll<HTMLElement>(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-      document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + tab.dataset.view));
-      // search/dropdown filters only affect the table; hide them elsewhere.
-      // the odds view ignores scope too, so it hides the whole filter bar.
-      const view = tab.dataset.view;
-      const isRankings = view === "rankings";
-      $("search").style.display = isRankings ? "" : "none";
-      $("countryFilter").style.display = isRankings ? "" : "none";
-      $("industryFilter").style.display = isRankings ? "" : "none";
-      $("filterbar").style.display = view === "odds" ? "none" : "";
-      if (view === "analysis" && state.dashboardDirty) {
-        renderDashboard();
-        state.dashboardDirty = false;
-      }
-      if (view === "performance" && state.perfDirty) {
-        renderPerformance();
-        state.perfDirty = false;
-      }
-      if (view === "odds" && state.oddsDirty) {
-        renderOdds();
-        state.oddsDirty = false;
-      }
-    });
+    tab.addEventListener("click", () => showView(tab.dataset.view as View));
   });
 
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -958,70 +950,93 @@ function bindEvents() {
         state.sortKey = key;
         state.sortDir = ["name", "country", "industry", "rank"].includes(key) ? 1 : -1;
       }
-      document.querySelectorAll("thead th").forEach((h) => h.classList.remove("sorted-asc", "sorted-desc"));
+      document.querySelectorAll("thead th").forEach((h) => { h.classList.remove("sorted-asc", "sorted-desc"); h.removeAttribute("aria-sort"); });
       th.classList.add(state.sortDir === 1 ? "sorted-asc" : "sorted-desc");
+      th.setAttribute("aria-sort", state.sortDir === 1 ? "ascending" : "descending");
       applyFilters();
     });
   });
 
-  new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting && state.rendered < state.filtered.length) renderChunk();
-  }, { rootMargin: "600px" }).observe($("sentinel"));
+  const chips = document.querySelectorAll<HTMLElement>("#periodbar .chip");
+  const markPeriod = () => selectButton(chips, (chip) => chip.dataset.period === state.period);
+  markPeriod();
+  chips.forEach((chip) => chip.addEventListener("click", () => {
+    if (!isPeriod(chip.dataset.period)) return;
+    state.period = chip.dataset.period;
+    try { localStorage.setItem("wt.period", state.period); } catch (_) {}
+    markPeriod();
+    state.stale.add("performance");
+    renderView();
+  }));
 
-  document.querySelectorAll<HTMLElement>("#periodbar .chip").forEach((chip) => {
-    chip.classList.toggle("active", chip.dataset.period === state.period);
-    chip.addEventListener("click", () => {
-      if (!isPeriod(chip.dataset.period)) return;
-      state.period = chip.dataset.period;
-      try { localStorage.setItem("wt.period", state.period); } catch (_) {}
-      document.querySelectorAll<HTMLElement>("#periodbar .chip").forEach((c) => c.classList.toggle("active", c === chip));
-      renderPerformance();
-    });
-  });
-
+  $("retry").addEventListener("click", load);
   $("modalClose").addEventListener("click", closePersonModal);
   $("personModal").addEventListener("click", (e) => { if (e.target === $("personModal")) closePersonModal(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("personModal").hidden) closePersonModal(); });
 }
 
-function setScope(scope: Scope) {
-  state.scope = scope;
-  $("scopeAll").classList.toggle("active", scope === "all");
-  $("scope500").classList.toggle("active", scope === "top500");
-  applyFilters();
-  if ($("view-analysis").classList.contains("active")) {
-    renderDashboard();
-    state.dashboardDirty = false;
-  } else {
-    state.dashboardDirty = true;
-  }
-  if ($("view-performance").classList.contains("active")) {
-    renderPerformance();
-    state.perfDirty = false;
-  } else {
-    state.perfDirty = true;
+// Mark one button of a group as the selected one, visually and for screen readers.
+function selectButton(buttons: Iterable<HTMLElement>, selected: (button: HTMLElement) => boolean) {
+  for (const button of buttons) {
+    button.classList.toggle("active", selected(button));
+    button.setAttribute("aria-pressed", String(selected(button)));
   }
 }
 
+function showView(view: View) {
+  state.view = view;
+  selectButton(document.querySelectorAll<HTMLElement>(".tab"), (tab) => tab.dataset.view === view);
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
+  // search/dropdown filters only affect the table; hide them elsewhere.
+  // the odds view ignores scope too, so it hides the whole filter bar.
+  for (const id of ["search", "countryFilter", "industryFilter"]) $(id).style.display = view === "rankings" ? "" : "none";
+  $("filterbar").style.display = view === "odds" ? "none" : "";
+  renderView();
+}
+
+const RENDERERS: Record<View, () => void> = {
+  rankings: applyFilters, performance: renderPerformance, analysis: renderDashboard, odds: renderOdds,
+};
+
+// Render the visible view if it is out of date. Before the data arrives this does
+// nothing, so a tab opened early stays stale and renders once loading finishes.
+function renderView() {
+  if (!state.loaded || !state.stale.has(state.view)) return;
+  state.stale.delete(state.view);
+  RENDERERS[state.view]();
+}
+
+function setScope(scope: Scope) {
+  state.scope = scope;
+  selectButton([$("scopeAll"), $("scope500")], (button) => button.id === (scope === "all" ? "scopeAll" : "scope500"));
+  for (const view of ["rankings", "performance", "analysis"] as const) state.stale.add(view);
+  renderView();
+}
+
 /* ---------- init ---------- */
-(async function init() {
-  bindEvents();
+async function load() {
+  $("error").hidden = true;
+  $("asof").textContent = "Loading…";
+  $("rowCount").textContent = "Loading the latest list…";
   try {
     await loadData();
   } catch (e) {
-    const el = $("error");
-    el.textContent = `Failed to load data: ${e instanceof Error ? e.message : String(e)}`;
-    el.hidden = false;
+    $("errorText").textContent = `Failed to load data: ${e instanceof Error ? e.message : String(e)}`;
+    $("error").hidden = false;
     $("asof").textContent = "Data unavailable";
+    $("rowCount").textContent = "";
     return;
   }
-  chartDefaults();
+  state.loaded = true;
   populateFilters();
   populateOdds();
-  applyFilters();
   if (state.people.some((p) => p.est90)) {
     $("tableNote").textContent =
       "* 3M change is estimated from the latest annual Forbes list; it is replaced by measured values as ~90 days of daily history accumulate.";
   }
-  // dashboard renders lazily on first switch to the Analysis tab
-})();
+  renderView();
+}
+
+chartDefaults();
+bindEvents();
+void load();

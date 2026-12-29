@@ -1,7 +1,7 @@
 /** Shared Chart.js colors, defaults, and option builders. */
 import Chart from 'chart.js/auto';
 import type { ChartData, ChartOptions, TooltipItem } from 'chart.js';
-import { fmtMoney } from './format.js';
+import { fmtAxisMoney, fmtMoney } from './format.js';
 
 export type ChartKind = 'bar' | 'line';
 
@@ -27,14 +27,21 @@ const tooltip = <T extends ChartKind>(label: (item: TooltipItem<T>) => string) =
   titleColor: "#fff", bodyColor: C.ink2, padding: 10, callbacks: { label },
 });
 
+const valueTicks = { callback: (v: number | string) => compact(v) };
+// category labels must never be skipped: a bar without a name is unreadable
+const categoryTicks = {
+  autoSkip: false,
+  callback(this: { getLabelForValue(value: number): string }, v: number | string) {
+    const label = this.getLabelForValue(Number(v));
+    return label.length > 26 ? label.slice(0, 25).trimEnd() + "…" : label;
+  },
+};
+
 export const barOpts = (horizontal: boolean, unit: string): ChartOptions<"bar"> => ({
   indexAxis: horizontal ? "y" : "x",
   scales: {
-    x: { grid: { display: !horizontal ? false : true, color: C.grid }, border: { display: false },
-         ticks: { callback: (v) => (horizontal ? compact(v) : undefined) } },
-    y: { grid: { display: horizontal ? false : true, color: C.grid }, border: { display: false },
-         // category labels must never be skipped: a bar without a name is unreadable
-         ticks: horizontal ? { autoSkip: false } : { callback: (v) => compact(v) } },
+    x: { grid: { display: horizontal, color: C.grid }, border: { display: false }, ticks: horizontal ? valueTicks : categoryTicks },
+    y: { grid: { display: !horizontal, color: C.grid }, border: { display: false }, ticks: horizontal ? categoryTicks : valueTicks },
   },
   plugins: {
     tooltip: tooltip((c) => ` ${(horizontal ? c.parsed.x : c.parsed.y)?.toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit}`),
@@ -46,7 +53,7 @@ export const barOpts = (horizontal: boolean, unit: string): ChartOptions<"bar"> 
 export function moneyBarOpts(horizontal: boolean) {
   const o = barOpts(horizontal, "");
   const axis = horizontal ? o.scales!.x! : o.scales!.y!;
-  axis.ticks = { callback: (v) => (v === 0 ? "$0" : fmtMoney(Number(v))) };
+  axis.ticks = { callback: (v) => fmtAxisMoney(Number(v)) };
   o.plugins!.tooltip = tooltip((c) => ` ${fmtMoney(horizontal ? c.parsed.x : c.parsed.y)}`);
   return o;
 }

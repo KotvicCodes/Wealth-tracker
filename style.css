@@ -46,15 +46,16 @@ body {
   background: var(--up); margin-right: 7px; vertical-align: 1px;
   animation: livepulse 2.4s ease-in-out infinite;
 }
+@media (prefers-reduced-motion: reduce) { .asof.live::before { animation: none; } }
 @keyframes livepulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
 
-.tabs { display: flex; gap: 4px; padding: 10px 24px 0; border-bottom: 1px solid var(--border); }
+.tabs { display: flex; gap: 4px; padding: 10px 24px 0; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
 .tab {
   background: none; border: none; color: var(--muted); font: inherit; font-weight: 550;
-  padding: 8px 14px 10px; cursor: pointer; border-bottom: 2px solid transparent;
+  padding: 8px 14px 10px; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
 }
 .tab:hover { color: var(--ink-2); }
 .tab.active { color: var(--ink); border-bottom-color: var(--series-1); }
@@ -87,6 +88,8 @@ main { padding: 0 24px 40px; }
 
 /* ---------- rankings table ---------- */
 .table-wrap { overflow-x: auto; }
+/* a scroll container would capture the sticky header, so drop it once the table fits */
+@media (min-width: 1360px) { .table-wrap { overflow-x: visible; } }
 /* fixed layout: column widths come from the colgroup, so late-rendered long
    values (country names etc.) can never reflow and shift the whole table */
 table { border-collapse: collapse; width: 100%; min-width: 1300px; table-layout: fixed; }
@@ -94,8 +97,13 @@ thead th {
   position: sticky; top: 0; background: var(--page); z-index: 2;
   text-align: left; color: var(--muted); font-weight: 550; font-size: 12.5px;
   padding: 8px 10px; border-bottom: 1px solid var(--baseline);
-  cursor: pointer; user-select: none; white-space: nowrap;
+  user-select: none; white-space: nowrap;
 }
+thead th[data-sort] { cursor: pointer; }
+thead th button, .person-link {
+  background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer;
+}
+.person-link { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 thead th.num { text-align: right; }
 thead th.sorted-asc::after { content: " ▲"; font-size: 9px; color: var(--ink-2); }
 thead th.sorted-desc::after { content: " ▼"; font-size: 9px; color: var(--ink-2); }
@@ -141,13 +149,14 @@ td.name { color: var(--ink); font-weight: 550; }
 .tile .delta { font-size: 12.5px; margin-top: 2px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 .grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 14px;
 }
 /* paired cards (gainers | losers) stay side by side so rows read symmetric */
 .grid.pairs { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 760px) { .grid.pairs { grid-template-columns: 1fr; } }
 .card {
+  min-width: 0; /* let charts shrink with the column */
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 16px; transition: border-color 0.15s;
 }
@@ -186,6 +195,7 @@ tbody tr { cursor: pointer; }
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .modal-overlay[hidden] { display: none; }
+body.modal-open { overflow: hidden; }
 .modal {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   padding: 20px 22px; width: min(680px, 100%); max-height: 90vh; overflow-y: auto;
@@ -282,5 +292,11 @@ tbody tr { cursor: pointer; }
 .error {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
   background: #3a1414; color: #f2b8b8; border: 1px solid #5c2020;
-  padding: 10px 18px; border-radius: 8px; max-width: 80vw;
+  padding: 10px 18px; border-radius: 8px; width: max-content; max-width: min(640px, 90vw); z-index: 40;
+  display: flex; align-items: center; gap: 14px;
+}
+.error[hidden] { display: none; }
+.error button {
+  flex: none; background: none; color: inherit; border: 1px solid currentColor;
+  border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer;
 }
