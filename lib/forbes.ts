@@ -71,15 +71,15 @@ async function loadAnnual(latest: number): Promise<AnnualLists> {
   return lists;
 }
 
-/** Retry server and network errors; a 4xx means the request itself was refused. */
+/** Retry server and network errors, but not a refused request (4xx) or a reply that is not JSON. */
 async function fetchLiveList(): Promise<ForbesResponse> {
   const deadline = performance.now() + FETCH_BUDGET;
   for (let attempt = 1; ; attempt++) {
     try {
       return await httpGet<ForbesResponse>(FORBES_URL, Math.min(ATTEMPT_TIMEOUT, Math.ceil(deadline - performance.now())));
     } catch (error) {
-      const refused = error instanceof HttpError && error.status < 500;
-      if (refused || attempt === 4 || performance.now() + RETRY_DELAY >= deadline) throw error;
+      const permanent = error instanceof SyntaxError || (error instanceof HttpError && error.status < 500);
+      if (permanent || attempt === 4 || performance.now() + RETRY_DELAY >= deadline) throw error;
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
     }
   }

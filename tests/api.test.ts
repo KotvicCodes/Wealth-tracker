@@ -62,9 +62,11 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
   let upstreamStatus = 200;
   let networkFailures = 0;
   let namesakes: object[] = [];
+  let invalidJson = false;
   const upstream = t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
     assert.equal(String(url), FORBES_URL);
     if (networkFailures > 0) { networkFailures--; throw new TypeError('fetch failed'); }
+    if (invalidJson) return new Response('<html>blocked</html>');
     return Response.json({ personList: { personsLists: [
       { personName: 'Elon Musk', rank: 2, finalWorth: 200_000, estWorthPrev: 190_000, industries: ['Automotive', 'Technology'] },
       { personName: 'Example & family', rank: 1, finalWorth: 300_000 },
@@ -159,6 +161,16 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
     assert.equal((await call('/api/billionaires')).status, 200);
   });
   await t.test('a dropped connection is retried, and namesakes get no annual values', async () => {
+  await t.test('a reply that is not JSON fails at once without exposing its content', async () => {
+    now += 11 * 60_000;
+    invalidJson = true;
+    const before = upstream.mock.callCount();
+    const result = await call('/api/billionaires');
+    invalidJson = false;
+    assert.equal(result.status, 502);
+    assert.deepEqual(result.body, { error: 'Received invalid JSON' });
+    assert.equal(upstream.mock.callCount(), before + 1);
+  });
     now += 11 * 60_000;
     networkFailures = 1;
     namesakes = [{ personName: 'Jim Davis', rank: 3, finalWorth: 6600 }, { personName: 'Jim Davis', rank: 4, finalWorth: 4400 }];
