@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,19 @@ const server = createServer(async (req, res) => {
 });
 
 const port = Number(process.env.PORT || 8000);
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  console.error('PORT must be a whole number from 0 to 65535.');
+  process.exit(1);
+}
+if (production && !existsSync(resolve(staticRoot, 'index.html'))) {
+  console.warn('No production build found. Run "npm run build" first, or use "npm run dev".');
+}
+server.on('error', (error: NodeJS.ErrnoException) => {
+  console.error(error.code === 'EADDRINUSE'
+    ? `Port ${port} is already in use. Set PORT to use another one, for example: PORT=8001 npm run dev`
+    : `The server could not start (${error.code ?? error.name}).`);
+  process.exit(1);
+});
 server.listen(port, '127.0.0.1', () => console.log(`Wealth Tracker running at http://localhost:${(server.address() as AddressInfo).port}`));
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => { server.close(); void vite?.close(); });
