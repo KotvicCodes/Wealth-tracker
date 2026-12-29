@@ -29,6 +29,8 @@ export interface Snapshot {
 }
 
 export type History = Record<string, Snapshot>;
+/** The snapshot to measure each return window from, keyed by the window's length in days. */
+export type WindowSnapshots = Partial<Record<number, Snapshot>>;
 export type AnnualLists = Record<string, Record<string, number>>;
 
 export interface ReferenceData {

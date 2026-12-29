@@ -1,9 +1,8 @@
 /* Wealth Tracker frontend – TypeScript, no UI framework. */
 import Chart from 'chart.js/auto';
 import type { ChartConfiguration } from 'chart.js';
-import { closestSnapshot } from './shared/history.js';
 import { normalizeName, sharedNames, worthByName } from './shared/names.js';
-import type { BillionairesData, History, Person, ReferenceData } from './shared/types.js';
+import type { BillionairesData, Person, ReferenceData, WindowSnapshots } from './shared/types.js';
 import { C, areaData, barData, barOpts, chartDefaults, lineOpts, moneyBarOpts, type ChartKind } from './web/charts.js';
 import { ageOn, cls, esc, fmtAxisMoney, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtTimes, fold, median } from './web/format.js';
 import { COUNTRY_ADULTS_M, INDUSTRY_WORKERS_M, WORLD_ADULTS_M } from './web/odds-data.js';
@@ -25,7 +24,7 @@ interface State {
   sortKey: SortKey; sortDir: number; rendered: number;
   charts: Record<string, Chart<ChartKind>>;
   loaded: boolean; view: View; stale: Set<View>;
-  period: Period; history: History; reference: ReferenceData;
+  period: Period; history: WindowSnapshots; reference: ReferenceData;
   annualYears: string[]; archivedAgeDays: number | null; sharedNames: Set<string>;
 }
 interface Tile { label: string; value: string; cls?: string; delta?: string }
@@ -53,7 +52,7 @@ const state: State = {
   // views to re-render when next shown (charts can't size in a hidden tab)
   stale: new Set<View>(["rankings", "performance", "analysis", "odds"]),
   period: loadPeriod(),
-  history: {},           // the daily snapshots nearest 1M and 3M ago {date: {asOf, people: [[name, worth]]}}
+  history: {},           // daily snapshots to measure 1M and 3M from {30: {asOf, people: [[name, worth]]}, 90: ...}
   reference: {},         // weekly-refreshed population figures for the odds view
   archivedAgeDays: null,
   annualYears: [],       // served annual-list years, e.g. ["2021", ..., "2025"]
@@ -147,10 +146,10 @@ const PERIODS: Record<Period, { label: string; days?: number; year?: string }> =
   y5: { label: "since the 2021 list", year: "2021" },
 };
 
-// Net worths from the snapshot nearest `days` ago, by normalized name.
+// Net worths from the snapshot the server chose for this window, by normalized name.
 function snapshotBaseline(days: number) {
-  const closest = closestSnapshot(state.history, days);
-  return closest && worthByName(closest[1].people);
+  const snapshot = state.history[days];
+  return snapshot ? worthByName(snapshot.people) : null;
 }
 
 const snapshotCache: Partial<Record<Period, Map<string, number> | null>> = {};

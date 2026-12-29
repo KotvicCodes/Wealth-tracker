@@ -47,8 +47,8 @@ npm start
    (with the authorization header when configured) to seed the first snapshot.
 
 Routes: `/` serves the app, `/api/billionaires` proxies the live list,
-`/api/history` returns the snapshots closest to 30 and 90 days ago (the full
-history is about 12 MB), `/api/cron` writes today's snapshot and refreshes
+`/api/history` returns the snapshots closest to 30 and 90 days ago, keyed by `30`
+and `90` (the full history is about 12 MB), `/api/cron` writes today's snapshot and refreshes
 population figures weekly, and `/api/reference` returns those figures. The cron
 responds with status 500 if the snapshot could not be saved. The local server
 also saves snapshots and refreshes reference data after loading the live list,

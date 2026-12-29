@@ -53,7 +53,8 @@ async function setup({ failures = 0, delay = 0, feed = data } = {}) {
       return Response.json(failed ? { error: 'upstream unavailable' } : feed, { status: failed ? 502 : 200 });
     }
     if (url === '/api/history') return Response.json({
-      snapshot: { asOf: Date.now() - 90 * 86_400_000, people: feed.people.map((p) => [p.name, p.worth - 500]) },
+      // Far outside the window by this clock: the server's choice must be used as is.
+      90: { asOf: Date.now() - 200 * 86_400_000, people: feed.people.map((p) => [p.name, p.worth - 500]) },
     });
     return Response.json({ worldAdultsM: 5700, countryAdultsM: { France: 50 } });
   };

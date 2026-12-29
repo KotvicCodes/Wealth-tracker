@@ -32,7 +32,8 @@ test('history is reduced to the closest snapshot per return window', () => {
     const asOf = now - day * 86_400_000;
     history[new Date(asOf).toISOString().slice(0, 10)] = { asOf, people: [['Example', day]] };
   }
-  assert.deepEqual(Object.values(windowSnapshots(history, now)).map((s) => s.people[0][1]), [30, 90]);
+  const selected = windowSnapshots(history, now);
+  assert.deepEqual(Object.entries(selected).map(([days, s]) => [days, s!.people[0][1]]), [['30', 30], ['90', 90]]);
   const recent = Object.fromEntries(Object.entries(history).filter(([, s]) => s.asOf > now - 15 * 86_400_000));
   assert.equal(closestSnapshot(recent, 30, now), null); // Too far from the window to stand in for it.
   assert.deepEqual(windowSnapshots(recent, now), {});
@@ -61,12 +62,12 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
   t.mock.method(Date, 'now', () => now);
   let upstreamStatus = 200;
   let networkFailures = 0;
-  let namesakes: object[] = [];
   let invalidJson = false;
+  let namesakes: object[] = [];
   const upstream = t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
     assert.equal(String(url), FORBES_URL);
-    if (networkFailures > 0) { networkFailures--; throw new TypeError('fetch failed'); }
     if (invalidJson) return new Response('<html>blocked</html>');
+    if (networkFailures > 0) { networkFailures--; throw new TypeError('fetch failed'); }
     return Response.json({ personList: { personsLists: [
       { personName: 'Elon Musk', rank: 2, finalWorth: 200_000, estWorthPrev: 190_000, industries: ['Automotive', 'Technology'] },
       { personName: 'Example & family', rank: 1, finalWorth: 300_000 },
@@ -123,7 +124,7 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
     assert.equal(result.headers['content-encoding'], 'gzip');
     assert.equal(result.headers.vary, 'Accept-Encoding');
     assert.equal(result.headers['cache-control'], 'no-store');
-    assert.deepEqual(result.body, { '2026-10-26': history['2026-10-26'] });
+    assert.deepEqual(result.body, { 30: history['2026-10-26'] });
     assert.deepEqual((await call('/api/reference')).body, reference);
   });
   await t.test('cron rejects missing/wrong secrets before making side effects', async () => {
@@ -160,7 +161,6 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
     upstreamStatus = 200;
     assert.equal((await call('/api/billionaires')).status, 200);
   });
-  await t.test('a dropped connection is retried, and namesakes get no annual values', async () => {
   await t.test('a reply that is not JSON fails at once without exposing its content', async () => {
     now += 11 * 60_000;
     invalidJson = true;
@@ -171,6 +171,7 @@ test('API routes preserve payloads, caching, errors, gzip, and cron behavior', a
     assert.deepEqual(result.body, { error: 'Received invalid JSON' });
     assert.equal(upstream.mock.callCount(), before + 1);
   });
+  await t.test('a dropped connection is retried, and namesakes get no annual values', async () => {
     now += 11 * 60_000;
     networkFailures = 1;
     namesakes = [{ personName: 'Jim Davis', rank: 3, finalWorth: 6600 }, { personName: 'Jim Davis', rank: 4, finalWorth: 4400 }];
