@@ -45,6 +45,18 @@ test('daily snapshots use UTC dates, retain 130 days, and save once for concurre
   assert.deepEqual(history['2026-11-25'], snapshot);
 });
 
+test('a failed save rejects, keeps existing history, and does not block the next save', async (t) => {
+  const store = new Storage(directory);
+  const now = Date.parse('2026-11-25T00:01:00Z');
+  const snapshot = { asOf: now, people: [['Example', 100] as [string, number]] };
+  const read = t.mock.method(store, 'read', async () => { throw new Error('read failed'); });
+  const write = t.mock.method(store, 'write');
+  await assert.rejects(store.appendToday(snapshot, now), /read failed/);
+  assert.equal(write.mock.callCount(), 0); // Never overwrite history that could not be read.
+  read.mock.restore();
+  assert.equal(await store.appendToday(snapshot, now), true);
+});
+
 test('the installed Blob SDK uploads stable public JSON paths with overwrite enabled', async () => {
   process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_test_only_token';
   const previous = getGlobalDispatcher();

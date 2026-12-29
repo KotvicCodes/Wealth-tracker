@@ -1,3 +1,4 @@
+import { describeError, SafeError } from './errors.js';
 import { httpGet } from './forbes.js';
 import { storage } from './storage.js';
 import type { ReferenceData } from '../shared/types.js';
@@ -13,7 +14,7 @@ const COUNTRY_ISO3: Record<string, string> = {
     "Greece": "GRC", "Hong Kong": "HKG", "Hungary": "HUN", "Iceland": "ISL",
     "India": "IND", "Indonesia": "IDN", "Ireland": "IRL", "Israel": "ISR",
     "Italy": "ITA", "Japan": "JPN", "Kazakhstan": "KAZ", "Lebanon": "LBN",
-    "Liechtenstein": "LIE", "Luxembourg": "LUX", "Malaysia": "MYS",
+    "Liechtenstein": "LIE", "Lithuania": "LTU", "Luxembourg": "LUX", "Malaysia": "MYS",
     "Mexico": "MEX", "Monaco": "MCO", "Morocco": "MAR", "Nepal": "NPL",
     "Netherlands": "NLD", "New Zealand": "NZL", "Nigeria": "NGA",
     "Norway": "NOR", "Oman": "OMN", "Pakistan": "PAK", "Peru": "PER",
@@ -47,14 +48,14 @@ export async function refreshIfStale(): Promise<'fresh' | 'updated' | 'failed'> 
     const countryAdultsM = Object.fromEntries(Object.entries(COUNTRY_ISO3)
       .filter(([, iso]) => populations.has(iso))
       .map(([name, iso]) => [name, Math.round(populations.get(iso)! / 1e3) / 1e3]));
-    if (!world || !Object.keys(countryAdultsM).length) throw new Error('World Bank response missing expected values');
+    if (!world || !Object.keys(countryAdultsM).length) throw new SafeError('World Bank response missing expected values');
     await storage.write('reference.json', {
       updatedAt: now, source: 'World Bank SP.POP.1564.TO (population ages 15-64)',
       worldAdultsM: Math.round(world / 1e5) / 10, countryAdultsM,
     } satisfies ReferenceData);
     return 'updated';
   } catch (error) {
-    console.warn('warning: reference refresh failed:', error);
+    console.warn(`warning: reference refresh failed: ${describeError(error)}`);
     return 'failed';
   }
 }

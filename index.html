@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Real-time returns and data analysis of the world's richest people.">
+<meta name="referrer" content="no-referrer">
 <title>Wealth Tracker – World's Richest People</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📈</text></svg>">
 <link rel="stylesheet" href="style.css">
@@ -16,20 +18,20 @@
   <div class="asof" id="asof">Loading…</div>
 </header>
 
-<nav class="tabs">
-  <button class="tab active" data-view="rankings">Rankings</button>
-  <button class="tab" data-view="performance">Performance</button>
-  <button class="tab" data-view="analysis">Analysis</button>
-  <button class="tab" data-view="odds">Your Odds</button>
+<nav class="tabs" aria-label="Views">
+  <button class="tab active" aria-pressed="true" data-view="rankings">Rankings</button>
+  <button class="tab" aria-pressed="false" data-view="performance">Performance</button>
+  <button class="tab" aria-pressed="false" data-view="analysis">Analysis</button>
+  <button class="tab" aria-pressed="false" data-view="odds">Your Odds</button>
 </nav>
 
 <div class="filterbar" id="filterbar">
-  <input type="search" id="search" placeholder="Search name, country, industry…" autocomplete="off">
-  <select id="countryFilter"><option value="">All countries</option></select>
-  <select id="industryFilter"><option value="">All industries</option></select>
+  <input type="search" id="search" placeholder="Search name, country, industry…" aria-label="Search name, country, or industry" autocomplete="off">
+  <select id="countryFilter" aria-label="Country"><option value="">All countries</option></select>
+  <select id="industryFilter" aria-label="Industry"><option value="">All industries</option></select>
   <div class="scope-toggle" role="group" aria-label="Scope">
-    <button id="scopeAll" class="active">All billionaires</button>
-    <button id="scope500">Top 500</button>
+    <button id="scopeAll" class="active" aria-pressed="true">All billionaires</button>
+    <button id="scope500" aria-pressed="false">Top 500</button>
   </div>
 </div>
 
@@ -38,45 +40,45 @@
     <div class="table-wrap">
       <table id="rankTable">
         <colgroup>
-          <col style="width:64px">
+          <col style="width:56px">
           <col>
           <col style="width:150px">
           <col style="width:150px">
-          <col style="width:100px">
-          <col style="width:100px">
-          <col style="width:100px">
           <col style="width:104px">
-          <col style="width:104px">
-          <col style="width:100px">
-          <col style="width:100px">
-          <col style="width:120px">
+          <col style="width:92px">
+          <col style="width:92px">
+          <col style="width:96px">
+          <col style="width:96px">
+          <col style="width:92px">
+          <col style="width:92px">
+          <col style="width:116px">
         </colgroup>
         <thead>
           <tr>
-            <th data-sort="rank" class="num sorted-asc">#</th>
-            <th data-sort="name">Name</th>
-            <th data-sort="country">Country</th>
-            <th data-sort="industry">Industry</th>
-            <th data-sort="worth" class="num">Net worth</th>
-            <th data-sort="dailyChange" class="num">Day Δ</th>
-            <th data-sort="dailyPct" class="num">Day %</th>
-            <th data-sort="chg90" class="num">3M Δ</th>
-            <th data-sort="pct90" class="num">3M %</th>
-            <th data-sort="chg1y" class="num">1Y Δ</th>
-            <th data-sort="pct1y" class="num">1Y %</th>
+            <th data-sort="rank" class="num sorted-asc" aria-sort="ascending"><button type="button">#</button></th>
+            <th data-sort="name"><button type="button">Name</button></th>
+            <th data-sort="country"><button type="button">Country</button></th>
+            <th data-sort="industry"><button type="button">Industry</button></th>
+            <th data-sort="worth" class="num"><button type="button">Net worth</button></th>
+            <th data-sort="dailyChange" class="num"><button type="button">Day Δ</button></th>
+            <th data-sort="dailyPct" class="num"><button type="button">Day %</button></th>
+            <th data-sort="chg90" class="num"><button type="button">3M Δ</button></th>
+            <th data-sort="pct90" class="num"><button type="button">3M %</button></th>
+            <th data-sort="chg1y" class="num"><button type="button">1Y Δ</button></th>
+            <th data-sort="pct1y" class="num"><button type="button">1Y %</button></th>
             <th>5Y trend</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
       </table>
       <div id="sentinel"></div>
-      <div id="rowCount" class="rowcount"></div>
+      <div id="rowCount" class="rowcount" role="status">Loading the latest list…</div>
       <div id="tableNote" class="rowcount tablenote"></div>
     </div>
   </section>
 
   <section id="view-performance" class="view">
-    <div class="periodbar" id="periodbar">
+    <div class="periodbar" id="periodbar" role="group" aria-label="Change over">
       <span class="periodbar-label">Change over</span>
       <button data-period="day" class="chip">Day</button>
       <button data-period="m1" class="chip">1M</button>
@@ -155,7 +157,7 @@
 </main>
 
 <div id="personModal" class="modal-overlay" hidden>
-  <div class="modal" role="dialog" aria-modal="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalName">
     <button class="modal-close" id="modalClose" aria-label="Close">✕</button>
     <div class="modal-head" id="modalHead"></div>
     <div class="modal-stats" id="modalStats"></div>
@@ -164,7 +166,10 @@
   </div>
 </div>
 
-<div id="error" class="error" hidden></div>
+<div id="error" class="error" role="alert" hidden>
+  <span id="errorText"></span>
+  <button type="button" id="retry">Try again</button>
+</div>
 <script type="module" src="/app.ts"></script>
 </body>
 </html>

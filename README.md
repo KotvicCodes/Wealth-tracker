@@ -7,7 +7,7 @@ people (~3,400 billionaires), using **Forbes' public real-time billionaires API*
 
 ## Run locally
 
-Requires Node.js 26 (`^26.0.0`) and npm.
+Requires Node.js 26 (`^26.0.0`, also in `.nvmrc`) and npm.
 
 ```sh
 npm ci
@@ -17,7 +17,12 @@ npm run dev
 Open http://localhost:8000 (override the port with `PORT`). The TypeScript
 server uses Vite for browser modules and hot reload, and shares its API handlers
 with Vercel. Without `BLOB_READ_WRITE_TOKEN`, snapshots and reference data are
-stored in `data/`. Existing JSON files work without conversion.
+stored in `data/`. Existing JSON files work without conversion. To try changes
+without touching that data, point `DATA_DIR` at another folder:
+
+```sh
+DATA_DIR=data/scratch PORT=8001 npm run dev
+```
 
 For a production build and local smoke test:
 
@@ -42,10 +47,12 @@ npm start
    (with the authorization header when configured) to seed the first snapshot.
 
 Routes: `/` serves the app, `/api/billionaires` proxies the live list,
-`/api/history` returns snapshots, `/api/cron` writes today's snapshot and
-refreshes population figures weekly, and `/api/reference` returns those figures.
-The local server also saves snapshots and refreshes reference data when loading
-the live list, so local history builds without a scheduler.
+`/api/history` returns the snapshots closest to 30 and 90 days ago, keyed by `30`
+and `90` (the full history is about 12 MB), `/api/cron` writes today's snapshot and refreshes
+population figures weekly, and `/api/reference` returns those figures. The cron
+responds with status 500 if the snapshot could not be saved. The local server
+also saves snapshots and refreshes reference data after loading the live list,
+so local history builds without a scheduler.
 
 ## What it does
 
@@ -70,12 +77,17 @@ the live list, so local history builds without a scheduler.
   with a factor-by-factor multiplier breakdown vs the average person. Uses
   rough embedded population and workforce figures and assumes the factors are
   independent; the page carries a disclaimer saying exactly that.
-  The Performance period selection is remembered across visits (defaults to 1Y).
+
+The Performance period (1Y by default) and the odds profile are remembered across
+visits in the browser's local storage.
 
 ## Architecture
 
 - `app.ts` is a framework-free TypeScript frontend; Vite bundles Chart.js and
-  CSS. `shared/types.ts` defines the API, snapshot, and reference-data contracts.
+  CSS. `web/` holds its formatting, chart options, and odds reference tables.
+- `shared/` is used by both sides: `types.ts` defines the API, snapshot, and
+  reference-data contracts, `names.ts` matches people across lists, and
+  `history.ts` picks the snapshot for a return window.
 - `lib/` holds Forbes fetching, storage, population refreshes, and HTTP handlers.
   `server.ts` and the TypeScript functions in `api/` use the same implementation.
 - The live proxy requests only the fields the app needs, so the payload is
@@ -86,7 +98,9 @@ the live list, so local history builds without a scheduler.
 - Yearly returns (1Y/3Y/5Y) compare against past annual Forbes lists
   (2021 to 2025), bundled as `api/annual.json` so cold starts are instant.
   People are matched across years by normalized name, so brand-new billionaires
-  show no data for years before they appeared.
+  show no data for years before they appeared. People who share a name cannot be
+  told apart this way, so they show no yearly returns, and their 1M/3M values are
+  estimates.
 - 1M and 3M returns use this app's own daily snapshots (`lib/storage.ts`):
   local dev writes them to `data/history.json`; on Vercel they go to Blob,
   written by the daily cron. Until ~90 days of snapshots exist, these windows
@@ -114,13 +128,14 @@ The site is meant to keep itself correct without anyone touching it:
 ## Validation and dependencies
 
 ```sh
-npm test
-npm run build
+npm test       # tests only
+npm run build  # type check and production bundle
+npm run check  # both, the same steps as CI
 ```
 
 The build runs strict TypeScript checking before producing the browser bundle.
 Tests cover Forbes caching and annual joins, API errors and cron authorization,
-local snapshot retention, the installed Blob SDK with mocked HTTP, World Bank
+snapshot retention and selection, the installed Blob SDK with mocked HTTP, World Bank
 refreshes, and frontend interactions with fixture data. They use temporary
 storage and never need production credentials or call the live data services.
 

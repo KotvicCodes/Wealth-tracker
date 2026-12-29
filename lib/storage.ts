@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { list, put } from '@vercel/blob';
+import { describeError, HttpError } from './errors.js';
 import type { History, Snapshot } from '../shared/types.js';
 
-const DATA_DIR = new URL('../data/', import.meta.url);
+const DATA_DIR = process.env.DATA_DIR || new URL('../data/', import.meta.url);
 export const KEEP_DAYS = 130;
 const DOCUMENTS = ['history.json', 'reference.json', 'annual_extra.json'] as const;
 type DocumentName = typeof DOCUMENTS[number];
@@ -25,7 +26,7 @@ export class Storage {
           const response = await fetch(blob.downloadUrl || blob.url, {
             cache: 'no-store', signal: AbortSignal.timeout(15_000),
           });
-          if (!response.ok) throw new Error(`Blob download failed (${response.status})`);
+          if (!response.ok) throw new HttpError(response.status, 'Blob download');
           return await response.json() as T;
         }
         cursor = page.hasMore ? page.cursor : undefined;
@@ -42,7 +43,7 @@ export class Storage {
 
   async readBestEffort<T extends object>(name: DocumentName): Promise<T> {
     try { return await this.read<T>(name); }
-    catch (error) { console.warn(`warning: could not read ${name}:`, error); return {} as T; }
+    catch (error) { console.warn(`warning: could not read ${name}: ${describeError(error)}`); return {} as T; }
   }
 
   async write(name: DocumentName, value: object): Promise<void> {
@@ -66,31 +67,24 @@ export class Storage {
     return this.directory instanceof URL ? fileURLToPath(this.directory) : this.directory;
   }
 
-  private pendingSnapshot: Promise<boolean> | undefined;
+  private lastAppend: Promise<unknown> = Promise.resolve();
 
-  async appendToday(entry: Snapshot, now = Date.now()): Promise<boolean> {
+  /** Save today's snapshot. Resolves to false if one already exists; rejects if saving failed. */
+  appendToday(entry: Snapshot, now = Date.now()): Promise<boolean> {
     // Serialize read-modify-write within a process, including concurrent local requests.
-    const previous = this.pendingSnapshot;
-    const operation = (async () => {
-      await previous;
-      try {
-        const today = new Date(now).toISOString().slice(0, 10);
-        const history = await this.read<History>('history.json');
-        if (today in history) return false;
-        history[today] = entry;
-        const cutoff = now - KEEP_DAYS * 86_400_000;
-        await this.write('history.json', Object.fromEntries(
-          Object.entries(history).filter(([, snapshot]) => snapshot.asOf >= cutoff),
-        ));
-        return true;
-      } catch (error) {
-        console.warn('warning: could not save snapshot:', error);
-        return false;
-      }
-    })();
-    this.pendingSnapshot = operation;
-    try { return await operation; }
-    finally { if (this.pendingSnapshot === operation) this.pendingSnapshot = undefined; }
+    const operation = this.lastAppend.then(async () => {
+      const today = new Date(now).toISOString().slice(0, 10);
+      const history = await this.read<History>('history.json');
+      if (today in history) return false;
+      history[today] = entry;
+      const cutoff = now - KEEP_DAYS * 86_400_000;
+      await this.write('history.json', Object.fromEntries(
+        Object.entries(history).filter(([, snapshot]) => snapshot.asOf >= cutoff),
+      ));
+      return true;
+    });
+    this.lastAppend = operation.catch(() => {}); // a failed save must not block the next one
+    return operation;
   }
 }
 
