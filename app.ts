@@ -1,7 +1,11 @@
 /* Wealth Tracker frontend – TypeScript, no UI framework. */
 import Chart from 'chart.js/auto';
-import type { ChartConfiguration, ChartOptions, ChartData } from 'chart.js';
+import type { ChartConfiguration } from 'chart.js';
+import { normalizeName } from './shared/names.js';
 import type { BillionairesData, History, Person, ReferenceData } from './shared/types.js';
+import { C, areaData, barData, barOpts, chartDefaults, lineOpts, moneyBarOpts, type ChartKind } from './web/charts.js';
+import { cls, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtTimes } from './web/format.js';
+import { COUNTRY_ADULTS_M, INDUSTRY_WORKERS_M, WORLD_ADULTS_M } from './web/odds-data.js';
 
 type Period = 'day' | 'm1' | 'm3' | 'ytd' | 'y1' | 'y3' | 'y5';
 type Scope = 'all' | 'top500';
@@ -13,7 +17,6 @@ interface EnrichedPerson extends Person {
   chg90: number | null; pct90: number | null; est90: boolean;
 }
 type SortKey = 'rank' | 'name' | 'country' | 'industry' | 'worth' | 'dailyChange' | 'dailyPct' | 'chg90' | 'pct90' | 'chg1y' | 'pct1y';
-type ChartKind = 'bar' | 'line';
 interface State {
   people: EnrichedPerson[]; filtered: EnrichedPerson[]; scope: Scope;
   sortKey: SortKey; sortDir: number; rendered: number;
@@ -62,20 +65,6 @@ function loadPeriod(): Period {
   } catch (_) {}
   return "y1";
 }
-
-/* ---------- formatting ---------- */
-const fmtMoney = (m: number | null | undefined) => {
-  // m is $ millions
-  if (m == null || isNaN(m)) return "–";
-  const abs = Math.abs(m);
-  const sign = m < 0 ? "-" : "";
-  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}T`;
-  if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(abs >= 100000 ? 0 : 1)}B`;
-  return `${sign}$${abs.toFixed(0)}M`;
-};
-const fmtDelta = (m: number | null | undefined) => (m == null || isNaN(m) ? "–" : (m >= 0 ? "+" : "") + fmtMoney(m).replace("$-", "-$"));
-const fmtPct = (p: number | null | undefined) => (p == null || isNaN(p) ? "–" : `${p >= 0 ? "+" : ""}${p.toFixed(2)}%`);
-const cls = (v: number | null | undefined) => (v != null && v > 0 ? "pos" : v != null && v < 0 ? "neg" : "");
 
 /* ---------- data ---------- */
 async function loadData() {
@@ -151,8 +140,6 @@ const PERIODS: Record<Period, { label: string; days?: number; year?: string }> =
   y5: { label: "since the 2021 list", year: "2021" },
 };
 
-const normName = (n: string) => (n || "").toLowerCase().replace(/\s*&\s*family/, "").replace(/[^a-z ]/g, "").trim();
-
 // Find a local snapshot closest to `days` ago (within a third of the span).
 function snapshotBaseline(days: number) {
   const target = Date.now() - days * 86400e3;
@@ -164,7 +151,7 @@ function snapshotBaseline(days: number) {
     if (dist < bestDist) { bestDist = dist; best = snap; }
   }
   if (!best || bestDist > tolerance) return null;
-  return new Map(best.people.map(([n, w]) => [normName(n), w]));
+  return new Map(best.people.map(([n, w]) => [normalizeName(n), w]));
 }
 
 const snapshotCache: Partial<Record<Period, Map<string, number> | null>> = {};
@@ -188,7 +175,7 @@ function baselineWorth(p: Person, period: Period) {
   if (def.year) { const w = (p.annual || {})[def.year]; return { base: w > 0 ? w : null, est: false }; }
   if (!(period in snapshotCache)) snapshotCache[period] = snapshotBaseline(def.days!);
   const map = snapshotCache[period];
-  const real = map ? map.get(normName(p.name)) ?? null : null;
+  const real = map ? map.get(normalizeName(p.name)) ?? null : null;
   if (real != null) return { base: real, est: false };
   return { base: estimateBaseline(p, def.days!), est: true };
 }
@@ -257,15 +244,7 @@ function buildRow(p: EnrichedPerson) {
   const tdName = document.createElement("td");
   tdName.className = "name";
   const wrap = document.createElement("div"); wrap.className = "person";
-  if (p.image) {
-    const img = document.createElement("img");
-    img.className = "avatar"; img.loading = "lazy"; img.alt = "";
-    img.src = p.image.startsWith("//") ? "https:" + p.image : p.image;
-    img.onerror = () => { img.replaceWith(avatarFallback(p.name)); };
-    wrap.appendChild(img);
-  } else {
-    wrap.appendChild(avatarFallback(p.name));
-  }
+  wrap.appendChild(avatar(p));
   const nameBox = document.createElement("div");
   const nm = document.createElement("div"); nm.textContent = p.name || "–";
   const src = document.createElement("div"); src.className = "src"; src.textContent = p.source || "";
@@ -295,6 +274,15 @@ function buildRow(p: EnrichedPerson) {
   return tr;
 }
 
+function avatar(p: Person) {
+  if (!p.image) return avatarFallback(p.name);
+  const img = document.createElement("img");
+  img.className = "avatar"; img.loading = "lazy"; img.alt = "";
+  img.src = p.image.startsWith("//") ? "https:" + p.image : p.image;
+  img.onerror = () => img.replaceWith(avatarFallback(p.name));
+  return img;
+}
+
 function avatarFallback(name: string) {
   const el = document.createElement("span");
   el.className = "avatar fallback";
@@ -302,12 +290,12 @@ function avatarFallback(name: string) {
   return el;
 }
 
-// past annual list values + latest list + live value, nulls skipped
-function yearlySeries(p: Person) {
-  const vals: (number | null)[] = state.annualYears.map((y) => (p.annual || {})[y]);
-  vals.push(p.archivedWorth, p.worth);
-  return vals.filter((v): v is number => v != null && v > 0);
-}
+// one point per annual list, then the latest list figure and the live value
+const wealthLabels = () => [...state.annualYears, "Latest list", "Now"];
+const wealthPoints = (p: Person): (number | null)[] =>
+  [...state.annualYears.map((y) => p.annual?.[y]), p.archivedWorth, p.worth].map((w) => (w != null && w > 0 ? w : null));
+
+const yearlySeries = (p: Person) => wealthPoints(p).filter((v): v is number => v != null);
 
 function sparkline(values: number[]) {
   const w = 96, h = 26, pad = 2;
@@ -334,73 +322,19 @@ function sparkline(values: number[]) {
 }
 
 /* ---------- analysis dashboard ---------- */
-const C = {
-  blue: "#3987e5", up: "#0ca30c", down: "#d03b3b",
-  ink2: "#c3c2b7", muted: "#898781", grid: "#2c2c2a", surface: "#1a1a19",
-  aqua: "#199e70", violet: "#9085e9",
-};
-
-function chartDefaults() {
-  Chart.defaults.color = C.muted;
-  Chart.defaults.borderColor = C.grid;
-  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-  Chart.defaults.font.size = 12;
-  Chart.defaults.plugins.legend.display = false; // single-series charts: title names it
-  Chart.defaults.animation = false;
-  Chart.defaults.maintainAspectRatio = false;
-}
-
 function makeChart(id: string, config: ChartConfiguration<ChartKind>) {
   if (state.charts[id]) state.charts[id].destroy();
   state.charts[id] = new Chart($(id) as HTMLCanvasElement, config);
 }
 
-const barOpts = (horizontal: boolean, unit: string): ChartOptions<"bar"> => ({
-  indexAxis: horizontal ? "y" : "x",
-  scales: {
-    x: { grid: { display: !horizontal ? false : true, color: C.grid }, border: { display: false },
-         ticks: { callback: (v) => (horizontal ? compact(v) : undefined) } },
-    y: { grid: { display: horizontal ? false : true, color: C.grid }, border: { display: false },
-         // category labels must never be skipped: a bar without a name is unreadable
-         ticks: horizontal ? { autoSkip: false } : { callback: (v) => compact(v) } },
-  },
-  plugins: {
-    tooltip: {
-      backgroundColor: "#222221", borderColor: "rgba(255,255,255,.1)", borderWidth: 1,
-      titleColor: "#fff", bodyColor: C.ink2, padding: 10,
-      callbacks: { label: (c) => ` ${(horizontal ? c.parsed.x : c.parsed.y)?.toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit || ""}` },
-    },
-  },
-});
-
-// bar options for $-valued charts: axis ticks and tooltips through fmtMoney
-// (values stay in $ millions so "$820B" / "$1.53T" render naturally)
-function moneyBarOpts(horizontal: boolean) {
-  const o = barOpts(horizontal, "");
-  const axis = horizontal ? o.scales!.x! : o.scales!.y!;
-  axis.ticks = { callback: (v) => (v === 0 ? "$0" : fmtMoney(Number(v))) };
-  o.plugins!.tooltip!.callbacks = {
-    label: (c) => ` ${fmtMoney(horizontal ? c.parsed.x : c.parsed.y)}`,
-  };
-  return o;
+function renderTiles(id: string, tiles: Tile[], deltaLabel: string) {
+  $(id).innerHTML = tiles.map((t) => `
+    <div class="tile">
+      <div class="label">${t.label}</div>
+      <div class="value ${t.cls || ""}" style="font-size:${t.value.length > 12 ? 18 : 26}px">${t.value}</div>
+      ${t.delta ? `<div class="delta ${t.cls || ""}">${t.delta} ${deltaLabel}</div>` : ""}
+    </div>`).join("");
 }
-
-// horizontal-only x-tick fix helper
-function compact(value: number | string) {
-  const v = Number(value);
-  if (Math.abs(v) >= 1000) return (v / 1000).toLocaleString() + "k";
-  return v.toLocaleString();
-}
-
-const barData = (labels: string[], values: (number | null | undefined)[], color: string): ChartData<"bar"> => ({
-  labels,
-  datasets: [{
-    data: values.map((v) => v ?? null),
-    backgroundColor: color,
-    borderRadius: 4, borderSkipped: false,
-    maxBarThickness: 18, categoryPercentage: 0.72,
-  }],
-});
 
 function renderDashboard() {
   const rows = scoped();
@@ -439,12 +373,7 @@ function renderDashboard() {
     gainers[0] && { label: "Biggest gainer", value: gainers[0].name, delta: fmtDelta(gainers[0].dailyChange), cls: "pos" },
     losers[0] && { label: "Biggest loser", value: losers[0].name, delta: fmtDelta(losers[0].dailyChange), cls: "neg" },
   ] as (Tile | false | undefined)[]).filter((t): t is Tile => !!t);
-  $("tiles").innerHTML = tiles.map((t) => `
-    <div class="tile">
-      <div class="label">${t.label}</div>
-      <div class="value ${t.cls || ""}" style="font-size:${t.value.length > 12 ? 18 : 26}px">${t.value}</div>
-      ${t.delta ? `<div class="delta ${t.cls || ""}">${t.delta} today</div>` : ""}
-    </div>`).join("");
+  renderTiles("tiles", tiles, "today");
 
   // movers
   makeChart("chGainers", {
@@ -524,32 +453,12 @@ function renderDashboard() {
   marks.forEach((n) => { while (ci < n) cum += desc[ci++]; cumAt.push((cum / total) * 100); });
   makeChart("chConc", {
     type: "line",
-    data: {
-      labels: marks.map((n) => `Top ${n.toLocaleString()}`),
-      datasets: [{
-        data: cumAt, borderColor: C.blue, backgroundColor: "rgba(57,135,229,.10)",
-        fill: true, borderWidth: 2, pointRadius: 4, pointBackgroundColor: C.blue,
-        pointBorderColor: C.surface, pointBorderWidth: 2,
-      }],
-    },
-    options: {
-      scales: {
-        x: { grid: { display: false }, border: { display: false } },
-        y: { min: 0, max: 100, ticks: { callback: (v) => v + "%" }, grid: { color: C.grid }, border: { display: false } },
-      },
-      plugins: {
-        tooltip: {
-          backgroundColor: "#222221", borderColor: "rgba(255,255,255,.1)", borderWidth: 1,
-          titleColor: "#fff", bodyColor: C.ink2, padding: 10,
-          callbacks: { label: (c) => ` ${c.parsed.y?.toFixed(1)}% of total wealth` },
-        },
-      },
-    },
+    data: areaData(marks.map((n) => `Top ${n.toLocaleString()}`), cumAt, C.blue, C.blueFill),
+    options: lineOpts((v) => v + "%", (c) => ` ${c.parsed.y?.toFixed(1)}% of total wealth`, { min: 0, max: 100 }),
   });
 
   // combined wealth of the current list members across the annual lists
   const years = state.annualYears;
-  const timeLabels = [...years, "Latest list", "Now"];
   const timeSums = [];
   const timeCounts: number[] = [];
   years.forEach((y) => {
@@ -564,27 +473,8 @@ function renderDashboard() {
   timeCounts.push(rows.length);
   makeChart("chWealthTime", {
     type: "line",
-    data: {
-      labels: timeLabels,
-      datasets: [{
-        data: timeSums, borderColor: C.aqua, backgroundColor: "rgba(25,158,112,.10)",
-        fill: true, borderWidth: 2, pointRadius: 4, pointBackgroundColor: C.aqua,
-        pointBorderColor: C.surface, pointBorderWidth: 2,
-      }],
-    },
-    options: {
-      scales: {
-        x: { grid: { display: false }, border: { display: false } },
-        y: { grid: { color: C.grid }, border: { display: false }, ticks: { callback: (v) => fmtMoney(Number(v)) } },
-      },
-      plugins: {
-        tooltip: {
-          backgroundColor: "#222221", borderColor: "rgba(255,255,255,.1)", borderWidth: 1,
-          titleColor: "#fff", bodyColor: C.ink2, padding: 10,
-          callbacks: { label: (c) => ` ${fmtMoney(c.parsed.y)} across ${timeCounts[c.dataIndex].toLocaleString()} people` },
-        },
-      },
-    },
+    data: areaData(wealthLabels(), timeSums, C.aqua, C.aquaFill),
+    options: lineOpts(fmtMoney, (c) => ` ${fmtMoney(c.parsed.y)} across ${timeCounts[c.dataIndex].toLocaleString()} people`),
   });
 
   // age distribution
@@ -687,12 +577,7 @@ function renderPerformance() {
     byPct[0] && { label: "Best (%)", value: byPct[0].p.name, delta: fmtPct(byPct[0].pct), cls: cls(byPct[0].pct) },
     byPct[0] && { label: "Worst (%)", value: byPct[byPct.length - 1].p.name, delta: fmtPct(byPct[byPct.length - 1].pct), cls: cls(byPct[byPct.length - 1].pct) },
   ] as (Tile | false | undefined)[]).filter((t): t is Tile => !!t);
-  $("perfTiles").innerHTML = tiles.map((t) => `
-    <div class="tile">
-      <div class="label">${t.label}</div>
-      <div class="value ${t.cls || ""}" style="font-size:${String(t.value).length > 12 ? 18 : 26}px">${t.value}</div>
-      ${t.delta ? `<div class="delta ${t.cls || ""}">${t.delta} ${def.label}</div>` : ""}
-    </div>`).join("");
+  renderTiles("perfTiles", tiles, def.label);
 
   const gainAbs = byChg.slice(0, 10);
   const lossAbs = byChg.slice(-10).reverse().filter((r) => r.chg < 0);
@@ -777,37 +662,16 @@ const TRAJ_COLORS = ["#3987e5", "#199e70", "#c98500", "#008300", "#9085e9", "#e6
 
 function renderTrajectories() {
   const top = scoped().slice().sort((a, b) => (b.worth || 0) - (a.worth || 0)).slice(0, 8);
-  const years = state.annualYears;
-  const labels = [...years, "Latest list", "Now"];
   const datasets = top.map((p, i) => ({
     label: p.name,
-    data: [
-      ...years.map((y) => ((p.annual || {})[y] || null) && (p.annual[y] / 1000)),
-      (p.archivedWorth ?? 0) > 0 ? p.archivedWorth! / 1000 : null,
-      p.worth / 1000,
-    ],
+    data: wealthPoints(p),
     borderColor: TRAJ_COLORS[i], backgroundColor: TRAJ_COLORS[i],
     borderWidth: 2, pointRadius: 3.5, pointBorderColor: C.surface, pointBorderWidth: 2,
     spanGaps: true, fill: false,
   }));
-  makeChart("chTraject", {
-    type: "line",
-    data: { labels, datasets },
-    options: {
-      scales: {
-        x: { grid: { display: false }, border: { display: false } },
-        y: { grid: { color: C.grid }, border: { display: false }, ticks: { callback: (v) => "$" + v + "B" } },
-      },
-      plugins: {
-        legend: { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: C.ink2 } },
-        tooltip: {
-          backgroundColor: "#222221", borderColor: "rgba(255,255,255,.1)", borderWidth: 1,
-          titleColor: "#fff", bodyColor: C.ink2, padding: 10,
-          callbacks: { label: (c) => ` ${c.dataset.label}: $${c.parsed.y?.toFixed(1)}B` },
-        },
-      },
-    },
-  });
+  const options = lineOpts(fmtMoney, (c) => ` ${c.dataset.label}: ${fmtMoney(c.parsed.y)}`);
+  options.plugins!.legend = { display: true, position: "bottom", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: C.ink2 } };
+  makeChart("chTraject", { type: "line", data: { labels: wealthLabels(), datasets }, options });
 }
 
 /* ---------- "your odds" view ----------
@@ -827,49 +691,6 @@ function renderTrajectories() {
    tables below. Workforce figures stay static because only their ratios enter
    the math (a uniform growth factor cancels out) and no public API reports
    workforce by Forbes' industry categories. */
-
-const WORLD_ADULTS_M = 5700; // fallback until /api/reference has data
-
-// adults per country, millions; fallbacks for countries the weekly
-// World Bank refresh cannot cover (e.g. Taiwan, Guernsey) or before it runs
-const COUNTRY_ADULTS_M: Record<string, number> = {
-  "Afghanistan": 21, "Albania": 2.2, "Algeria": 30, "Argentina": 33, "Armenia": 2.2,
-  "Australia": 20.5, "Austria": 7.5, "Barbados": 0.22, "Belgium": 9.2, "Belize": 0.26,
-  "Brazil": 160, "Bulgaria": 5.5, "Canada": 32, "Chile": 15, "China": 1130,
-  "Colombia": 39, "Croatia": 3.3, "Cyprus": 0.95, "Czech Republic": 8.6, "Denmark": 4.7,
-  "Egypt": 68, "Estonia": 1.06, "Eswatini (Swaziland)": 0.7, "Finland": 4.5, "France": 52,
-  "Georgia": 3, "Germany": 69, "Greece": 8.7, "Guernsey": 0.05, "Hong Kong": 6.4,
-  "Hungary": 7.9, "Iceland": 0.29, "India": 1000, "Indonesia": 200, "Ireland": 3.9,
-  "Israel": 6.7, "Italy": 50, "Japan": 105, "Kazakhstan": 13, "Lebanon": 4,
-  "Liechtenstein": 0.031, "Luxembourg": 0.52, "Malaysia": 24, "Mexico": 92, "Monaco": 0.032,
-  "Morocco": 27, "Nepal": 20, "Netherlands": 14.3, "New Zealand": 4, "Nigeria": 110,
-  "Norway": 4.4, "Oman": 3.6, "Pakistan": 140, "Peru": 24, "Philippines": 75,
-  "Poland": 31, "Portugal": 8.7, "Qatar": 2.6, "Romania": 15.5, "Russia": 115,
-  "Saudi Arabia": 26, "Singapore": 4.9, "Slovakia": 4.4, "South Africa": 42,
-  "South Korea": 44, "Spain": 39, "St. Kitts and Nevis": 0.04, "Sweden": 8.4,
-  "Switzerland": 7.3, "Taiwan": 20, "Tanzania": 32, "Thailand": 57, "Turkey": 63,
-  "Ukraine": 30, "United Arab Emirates": 8.5, "United Kingdom": 54, "United States": 262,
-  "Uruguay": 2.7, "Venezuela": 21, "Vietnam": 74, "Zimbabwe": 8.5,
-};
-
-// global workforce per Forbes industry, millions, rough estimates
-const INDUSTRY_WORKERS_M: Record<string, number | null> = {
-  "Technology": 70, "Finance & Investments": 65, "Fashion & Retail": 420,
-  "Manufacturing": 430, "Food & Beverage": 220, "Healthcare": 220,
-  "Real Estate": 55, "Energy": 55, "Media & Entertainment": 45,
-  "Metals & Mining": 35, "Automotive": 60, "Logistics": 140, "Telecom": 25,
-  "Service": 500, "Construction & Engineering": 280, "Sports": 15,
-  "Gambling & Casinos": 12, "Diversified": null, // no meaningful workforce
-};
-
-const fmtOneIn = (n: number) => {
-  if (!isFinite(n) || n <= 0) return "–";
-  if (n >= 1e9) return `1 in ${(n / 1e9).toFixed(1)} billion`;
-  if (n >= 1e6) return `1 in ${(n / 1e6).toFixed(1)} million`;
-  return `1 in ${Math.round(n).toLocaleString()}`;
-};
-
-const fmtTimes = (x: number) => (x >= 10 ? Math.round(x).toLocaleString() : x >= 1 ? x.toFixed(1) : x.toFixed(2));
 
 function renderOdds() {
   const people = state.people;
@@ -1024,17 +845,8 @@ function restoreOddsProfile() {
 }
 
 function populateOdds() {
-  const fillCounted = (sel: HTMLSelectElement, key: GroupKey) => {
-    const counts = new Map<string, number>();
-    state.people.forEach((p) => { const k = p[key]; if (k) counts.set(k, (counts.get(k) || 0) + 1); });
-    [...counts.keys()].sort().forEach((v) => {
-      const o = document.createElement("option");
-      o.value = v; o.textContent = v;
-      sel.appendChild(o);
-    });
-  };
-  fillCounted($("oddsCountry"), "country");
-  fillCounted($("oddsIndustry"), "industry");
+  fillOptions($("oddsCountry"), "country");
+  fillOptions($("oddsIndustry"), "industry");
   restoreOddsProfile();
   (["oddsCountry", "oddsIndustry", "oddsGender"] as const).forEach((id) =>
     $(id).addEventListener("change", () => { saveOddsProfile(); renderOdds(); }));
@@ -1052,14 +864,7 @@ function openPersonModal(p: EnrichedPerson) {
 
   const head = $("modalHead");
   head.innerHTML = "";
-  if (p.image) {
-    const img = document.createElement("img");
-    img.className = "avatar";
-    img.src = p.image.startsWith("//") ? "https:" + p.image : p.image;
-    img.alt = "";
-    img.onerror = () => img.replaceWith(avatarFallback(p.name));
-    head.appendChild(img);
-  } else head.appendChild(avatarFallback(p.name));
+  head.appendChild(avatar(p));
   const info = document.createElement("div");
   info.innerHTML = `<h3></h3><div class="meta"></div>`;
   info.querySelector("h3")!.textContent = `#${p.rank ?? "?"} ${p.name}`;
@@ -1082,35 +887,10 @@ function openPersonModal(p: EnrichedPerson) {
     </div>`;
   }).join("");
 
-  const years = state.annualYears;
   makeChart("chPerson", {
     type: "line",
-    data: {
-      labels: [...years, "Latest list", "Now"],
-      datasets: [{
-        data: [
-          ...years.map((y) => ((p.annual || {})[y] || null) && (p.annual[y] / 1000)),
-          (p.archivedWorth ?? 0) > 0 ? p.archivedWorth! / 1000 : null,
-          p.worth / 1000,
-        ],
-        borderColor: C.blue, backgroundColor: "rgba(57,135,229,.10)", fill: true,
-        borderWidth: 2, pointRadius: 4, pointBackgroundColor: C.blue,
-        pointBorderColor: C.surface, pointBorderWidth: 2, spanGaps: true,
-      }],
-    },
-    options: {
-      scales: {
-        x: { grid: { display: false }, border: { display: false } },
-        y: { grid: { color: C.grid }, border: { display: false }, ticks: { callback: (v) => "$" + v + "B" } },
-      },
-      plugins: {
-        tooltip: {
-          backgroundColor: "#222221", borderColor: "rgba(255,255,255,.1)", borderWidth: 1,
-          titleColor: "#fff", bodyColor: C.ink2, padding: 10,
-          callbacks: { label: (c) => ` $${c.parsed.y?.toFixed(1)}B` },
-        },
-      },
-    },
+    data: areaData(wealthLabels(), wealthPoints(p), C.blue, C.blueFill),
+    options: lineOpts(fmtMoney, (c) => ` ${fmtMoney(c.parsed.y)}`),
   });
 }
 
@@ -1120,17 +900,14 @@ function closePersonModal() {
 }
 
 /* ---------- filters UI ---------- */
+function fillOptions(select: HTMLSelectElement, key: GroupKey) {
+  const values = new Set(state.people.map((p) => p[key]).filter((v): v is string => !!v));
+  select.append(...[...values].sort().map((v) => new Option(v, v)));
+}
+
 function populateFilters() {
-  const fill = (sel: HTMLSelectElement, values: string[]) => {
-    values.forEach((v) => {
-      const o = document.createElement("option");
-      o.value = v; o.textContent = v;
-      sel.appendChild(o);
-    });
-  };
-  const uniq = (key: GroupKey) => [...new Set(state.people.map((p) => p[key]).filter((v): v is string => !!v))].sort();
-  fill($("countryFilter"), uniq("country"));
-  fill($("industryFilter"), uniq("industry"));
+  fillOptions($("countryFilter"), "country");
+  fillOptions($("industryFilter"), "industry");
 }
 
 /* ---------- events ---------- */

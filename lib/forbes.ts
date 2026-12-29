@@ -1,4 +1,5 @@
 import annualBundle from '../api/annual.json' with { type: 'json' };
+import { normalizeName } from '../shared/names.js';
 import { storage } from './storage.js';
 import type { AnnualLists, BillionairesData, Person, Snapshot } from '../shared/types.js';
 
@@ -11,10 +12,6 @@ const CACHE_TTL = 10 * 60_000;
 export function latestListYear(today = new Date()): number {
   const year = today.getUTCFullYear();
   return today.getUTCMonth() > 3 || (today.getUTCMonth() === 3 && today.getUTCDate() >= 10) ? year : year - 1;
-}
-
-export function normalizeName(name: string | null | undefined): string {
-  return (name || '').toLowerCase().replace(/\s*&\s*family/g, '').replace(/[^a-z ]/g, '').trim();
 }
 
 export async function httpGet<T>(url: string, timeout = 60_000): Promise<T> {
