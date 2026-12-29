@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
-import { ageOn, esc, fmtDelta, fmtMoney, fold, median } from '../web/format.js';
+import { ageOn, esc, fmtDelta, fmtBillionaires, fmtMoney, fmtPeople, fold, median } from '../web/format.js';
 import type { BillionairesData, Person } from '../shared/types.js';
 
 const person = (name: string, rank: number, worth: number, country: string, industry: string): Person => ({
@@ -189,6 +189,28 @@ test('the person dialog holds keyboard focus and returns it when closed', async 
     assert.equal(doc.activeElement, opener);
     assert.ok(!doc.querySelector('main')!.hasAttribute('inert'));
   } finally { dom.window.close(); }
+});
+
+test('counts of one read as singular in the odds, the table, and chart tooltips', async () => {
+  const dom = await setup();
+  const doc = dom.window.document;
+  const select = (id: string, value: string) => {
+    const element = doc.getElementById(id) as HTMLSelectElement;
+    element.value = value; element.dispatchEvent(new dom.window.Event('change'));
+  };
+  try {
+    select('countryFilter', 'United States');
+    assert.equal(doc.getElementById('rowCount')!.textContent, '1 person');
+    doc.querySelector<HTMLElement>('[data-view="odds"]')!.click();
+    select('oddsCountry', 'United States');
+    assert.equal(doc.querySelector('.ofactor-detail')!.textContent, '1 billionaire');
+    select('oddsCountry', 'France');
+    assert.equal(doc.querySelector('.ofactor-detail')!.textContent, '2 billionaires');
+    doc.querySelector<HTMLElement>('[data-view="analysis"]')!.click();
+    const { label } = dom.window.chartConfigs.chCountry.options.plugins.tooltip.callbacks;
+    assert.deepEqual([1, 2].map((x) => label({ parsed: { x } })), [' 1 person', ' 2 people']);
+  } finally { dom.window.close(); }
+  assert.deepEqual([fmtPeople(0), fmtPeople(1234), fmtBillionaires(1)], ['0 people', '1,234 people', '1 billionaire']);
 });
 
 test('formatting handles rounding boundaries, accents, medians, and birthdays', () => {

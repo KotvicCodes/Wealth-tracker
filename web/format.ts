@@ -14,6 +14,10 @@ export const fmtDelta = (m: number | null | undefined) => (m == null || isNaN(m)
 export const fmtPct = (p: number | null | undefined) => (p == null || isNaN(p) ? "–" : `${p >= 0 ? "+" : ""}${p.toFixed(2)}%`);
 export const cls = (v: number | null | undefined) => (v != null && v > 0 ? "pos" : v != null && v < 0 ? "neg" : "");
 
+const fmtCount = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+export const fmtPeople = (n: number) => fmtCount(n, "person", "people");
+export const fmtBillionaires = (n: number) => fmtCount(n, "billionaire", "billionaires");
+
 export const fmtOneIn = (n: number) => {
   if (!isFinite(n) || n <= 0) return "–";
   if (n >= 1e9) return `1 in ${(n / 1e9).toFixed(1)} billion`;

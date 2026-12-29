@@ -3,8 +3,8 @@ import Chart from 'chart.js/auto';
 import type { ChartConfiguration } from 'chart.js';
 import { normalizeName, sharedNames, worthByName } from './shared/names.js';
 import type { BillionairesData, Person, ReferenceData, WindowSnapshots } from './shared/types.js';
-import { C, areaData, barData, barOpts, chartDefaults, lineOpts, moneyBarOpts, type ChartKind } from './web/charts.js';
-import { ageOn, cls, esc, fmtAxisMoney, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtTimes, fold, median } from './web/format.js';
+import { C, areaData, barData, barOpts, chartDefaults, lineOpts, moneyBarOpts, peopleBarOpts, type ChartKind } from './web/charts.js';
+import { ageOn, cls, esc, fmtAxisMoney, fmtBillionaires, fmtDelta, fmtMoney, fmtOneIn, fmtPct, fmtPeople, fmtTimes, fold, median } from './web/format.js';
 import { COUNTRY_ADULTS_M, INDUSTRY_WORKERS_M, WORLD_ADULTS_M } from './web/odds-data.js';
 
 type Period = 'day' | 'm1' | 'm3' | 'ytd' | 'y1' | 'y3' | 'y5';
@@ -125,7 +125,7 @@ async function loadData() {
     p.pct90 = pct;
     p.est90 = est;
   });
-  $("asof").textContent = `As of ${new Date(data.asOf).toLocaleString()} · ${data.count.toLocaleString()} billionaires · source: Forbes real-time list`;
+  $("asof").textContent = `As of ${new Date(data.asOf).toLocaleString()} · ${fmtBillionaires(data.count)} · source: Forbes real-time list`;
   $("asof").classList.add("live");
 }
 
@@ -217,7 +217,7 @@ function resetTable() {
   state.rendered = 0;
   renderChunk();
   $("rowCount").textContent = state.filtered.length
-    ? `${state.filtered.length.toLocaleString()} people`
+    ? fmtPeople(state.filtered.length)
     : "No one matches these filters.";
 }
 
@@ -403,14 +403,14 @@ function renderDashboard() {
   makeChart("chCountry", {
     type: "bar",
     data: barData(top.map(([k]) => k), top.map(([, v]) => v), C.blue),
-    options: barOpts(true, " people"),
+    options: peopleBarOpts(true),
   });
 
   const industries = countBy("industry");
   makeChart("chIndustry", {
     type: "bar",
     data: barData(industries.map(([k]) => k), industries.map(([, v]) => v), C.blue),
-    options: barOpts(true, " people"),
+    options: peopleBarOpts(true),
   });
 
   // combined wealth by country (top 12 + Other) and by industry, in aqua so
@@ -446,7 +446,7 @@ function renderDashboard() {
   makeChart("chDist", {
     type: "bar",
     data: barData(bins.map(([l]) => l), counts, C.blue),
-    options: barOpts(false, " people"),
+    options: peopleBarOpts(false),
   });
 
   // concentration: cumulative share held by top N
@@ -477,7 +477,7 @@ function renderDashboard() {
   makeChart("chWealthTime", {
     type: "line",
     data: areaData(wealthLabels(), timeSums, C.aqua, C.aquaFill),
-    options: lineOpts(fmtAxisMoney, (c) => ` ${fmtMoney(c.parsed.y)} across ${timeCounts[c.dataIndex].toLocaleString()} people`),
+    options: lineOpts(fmtAxisMoney, (c) => ` ${fmtMoney(c.parsed.y)} across ${fmtPeople(timeCounts[c.dataIndex])}`),
   });
 
   // age distribution
@@ -487,7 +487,7 @@ function renderDashboard() {
   makeChart("chAge", {
     type: "bar",
     data: barData(dkeys.map((d) => `${d}s`), dkeys.map((d) => decades.get(d)), C.blue),
-    options: barOpts(false, " people"),
+    options: peopleBarOpts(false),
   });
 
   // average net worth per age decade
@@ -548,9 +548,9 @@ function renderPerformance() {
   if (!rows.length) {
     note.textContent = `No data available ${def.label}.`;
   } else if (nEst) {
-    note.textContent = `${rows.length.toLocaleString()} people · ${nEst.toLocaleString()} estimated from the latest annual list until daily history builds up`;
+    note.textContent = `${fmtPeople(rows.length)} · ${nEst.toLocaleString()} estimated from the latest annual list until daily history builds up`;
   } else {
-    note.textContent = `${rows.length.toLocaleString()} people with data ${def.label}`;
+    note.textContent = `${fmtPeople(rows.length)} with data ${def.label}`;
   }
 
   const agg = rows.reduce((s, r) => s + r.chg, 0);
@@ -654,7 +654,7 @@ function renderPerformance() {
         borderRadius: 4, borderSkipped: false, maxBarThickness: 24, categoryPercentage: 0.72,
       }],
     },
-    options: barOpts(false, " people"),
+    options: peopleBarOpts(false),
   });
 
   renderTrajectories();
@@ -729,9 +729,9 @@ function renderOdds() {
     const adults = adultsOf(country);
     if (adults) {
       const mult = (n / (adults * 1e6)) / baseline;
-      factors.push({ label: country, detail: `${n.toLocaleString()} billionaires`, mult });
+      factors.push({ label: country, detail: fmtBillionaires(n), mult });
     } else {
-      factors.push({ label: country, detail: `${n.toLocaleString()} billionaires · no population data`, mult: 1 });
+      factors.push({ label: country, detail: `${fmtBillionaires(n)} · no population data`, mult: 1 });
       noData = true;
     }
   }
@@ -740,16 +740,16 @@ function renderOdds() {
     const workers = INDUSTRY_WORKERS_M[industry];
     if (workers) {
       const mult = (n / (workers * 1e6)) / industryBaseline;
-      factors.push({ label: industry, detail: `${n.toLocaleString()} billionaires`, mult });
+      factors.push({ label: industry, detail: fmtBillionaires(n), mult });
     } else {
-      factors.push({ label: industry, detail: `${n.toLocaleString()} billionaires · no workforce data`, mult: 1 });
+      factors.push({ label: industry, detail: `${fmtBillionaires(n)} · no workforce data`, mult: 1 });
       noData = true;
     }
   }
   if (gender) {
     const n = people.filter((p) => p.gender === gender).length;
     const mult = (n / total) / 0.5;
-    factors.push({ label: gender === "M" ? "Man" : "Woman", detail: `${n.toLocaleString()} billionaires`, mult });
+    factors.push({ label: gender === "M" ? "Man" : "Woman", detail: fmtBillionaires(n), mult });
   }
 
   const rel = factors.reduce((s, f) => s * f.mult, 1);

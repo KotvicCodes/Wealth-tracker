@@ -1,7 +1,7 @@
 /** Shared Chart.js colors, defaults, and option builders. */
 import Chart from 'chart.js/auto';
 import type { ChartData, ChartOptions, TooltipItem } from 'chart.js';
-import { fmtAxisMoney, fmtMoney } from './format.js';
+import { fmtAxisMoney, fmtMoney, fmtPeople } from './format.js';
 
 export type ChartKind = 'bar' | 'line';
 
@@ -55,6 +55,13 @@ export function moneyBarOpts(horizontal: boolean) {
   const axis = horizontal ? o.scales!.x! : o.scales!.y!;
   axis.ticks = { callback: (v) => fmtAxisMoney(Number(v)) };
   o.plugins!.tooltip = tooltip((c) => ` ${fmtMoney(horizontal ? c.parsed.x : c.parsed.y)}`);
+  return o;
+}
+
+// bar options for charts that count people
+export function peopleBarOpts(horizontal: boolean) {
+  const o = barOpts(horizontal, "");
+  o.plugins!.tooltip = tooltip((c) => ` ${fmtPeople((horizontal ? c.parsed.x : c.parsed.y) ?? 0)}`);
   return o;
 }
 
