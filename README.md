@@ -37,7 +37,7 @@ visits in the browser's local storage.
 
 - **Small.** The live proxy asks Forbes only for the fields the app needs, so the whole list is about 230 KB over the network.
 - **It looks after itself.** A daily cron saves a snapshot and refreshes the population figures once a week, and each April the yearly lists move on by a year. See [Zero-maintenance design](#zero-maintenance-design).
-- **Estimates are marked.** A return that is not measured yet carries a `*`, and people who share a name show no yearly return instead of a wrong one. See [Data notes](#data-notes).
+- **Estimates are marked.** Estimated 1M and 3M returns carry a `*` in the table and in the detail of a person, and the Performance view says how many of its returns are estimated. People who share a name show no yearly return instead of a wrong one. See [Data notes](#data-notes).
 - **No framework.** Plain TypeScript with Chart.js, and the same code serves the site locally and on Vercel.
 
 ## Run locally
@@ -93,7 +93,8 @@ npm start
   written by the daily cron. Until ~90 days of snapshots exist, these windows
   fall back to an estimate interpolated between the latest annual list
   (`archivedWorth`, dated by `archivedAsOf` in `lib/forbes.ts`) and the
-  live value; estimated numbers are marked with `*` in the UI.
+  live value; estimated numbers are marked with `*` in the
+  table and the detail of a person, and counted in the Performance view.
 
 ## Zero-maintenance design
 
